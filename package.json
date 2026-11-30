@@ -15,8 +15,5 @@
   },
   "bin": {
     "gel": "bin/gel.mjs"
-  },
-  "engines": {
-    "node": ">=20"
   }
 }
