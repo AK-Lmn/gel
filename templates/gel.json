@@ -11,6 +11,7 @@
     "tests-with-change": "report",
     "adr-required": "report",
     "repo-health": "report",
+    "package-metadata": "report",
     "status-declared": "report",
     "dependabot-config": "report",
     "gitattributes-eol": "report",
@@ -28,6 +29,9 @@
     "curl-https-only": "report",
     "log-injection": "report",
     "workflow-checkout-safety": "report",
+    "llm-surface": "report",
+    "grasp": "report",
+    "worker-site-hygiene": "report",
     "model-deprecation": "report",
     "wrangler-observability": "report",
     "stale-base": "block"
