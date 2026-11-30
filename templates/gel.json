@@ -33,6 +33,7 @@
     "grasp": "report",
     "worker-site-hygiene": "report",
     "model-deprecation": "report",
+    "wrangler-observability": "report",
     "stale-base": "block"
   }
 }
