@@ -29,6 +29,9 @@
     "curl-https-only": "report",
     "log-injection": "report",
     "workflow-checkout-safety": "report",
+    "llm-surface": "report",
+    "grasp": "report",
+    "worker-site-hygiene": "report",
     "model-deprecation": "report",
     "stale-base": "block"
   }
