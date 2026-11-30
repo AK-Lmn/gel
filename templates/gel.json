@@ -28,6 +28,8 @@
     "curl-https-only": "report",
     "log-injection": "report",
     "workflow-checkout-safety": "report",
+    "llm-surface": "report",
+    "grasp": "report",
     "model-deprecation": "report",
     "stale-base": "block"
   }
