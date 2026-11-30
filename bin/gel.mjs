@@ -23,15 +23,18 @@ import { collectRelease } from "../lib/release-ctx.mjs";
 import { collectHistory } from "../lib/history.mjs";
 import { run as northStar, ratioOf } from "../guards/north-star/index.mjs";
 import { measure as measureInput } from "../lib/input-viewport.mjs";
+import { plan, render } from "../lib/distribute.mjs";
 import { measure as measureWorkers } from "../lib/worker-usage.mjs";
 import { run as productBrief, briefRows } from "../guards/product-brief/index.mjs";
 import { judge as judgeClicks, limits as clickLimits } from "../guards/click-map/index.mjs";
 import { measure as measureClicks } from "../lib/click-map.mjs";
 import { gradeRepo } from "../lib/grades.mjs";
+import { runClosed, collapse } from "../lib/judge.mjs";
 import { plan as initPlan, apply as initApply } from "../lib/init.mjs";
 import { scorecard, scorecardMarkdown } from "../lib/queue.mjs";
 import { collectQueue } from "../lib/queue-collect.mjs";
 import { verify, perf, mergeCtx } from "../lib/verify.mjs";
+import { inventory as llmInventory, findingsFor as llmFindings, readInventory as llmRead, toInventory as llmToInventory, INVENTORY as LLM_INVENTORY } from "../guards/llm-surface/index.mjs";
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -332,6 +335,14 @@ async function main() {
     else for (const [check, r] of Object.entries(g)) console.log(`${check.padEnd(14)} ${r.grade ?? "no grade"}${r.why ? ` (${r.why})` : ""}`);
     process.exit(Object.values(g).some((r) => r.grade === "bad") ? 1 : 0);
   }
+  if (cmd === "distribute") {
+    // gel distribute --dry-run [--root .] [--json]: read docs/capabilities.json and print what each surface (API, MCP, CLI, SDK,
+    // action, listing, website) would be generated from it, next to what the repo has by hand. Writes nothing.
+    if (!args.includes("--dry-run")) { console.log("usage: gel distribute --dry-run [--root .] [--json]  (only the dry run exists so far)"); process.exit(2); }
+    const p = plan(resolve(opt("root", ".")));
+    console.log(args.includes("--json") ? JSON.stringify(p, null, 1) : render(p));
+    process.exit(p.ok ? 0 : 1);
+  }
   if (cmd === "input-viewport") {
     // gel input-viewport (--url https://site | --file index.html) [--size 375x667,320x568] [--cookie 'a=b'] [--write bench/input-viewport.json] [--json]
     // Measures where the first visible input or textarea sits at phone sizes (headless Chrome). Exit 1 when it ends below the first screen.
@@ -429,6 +440,32 @@ async function main() {
     console.log(args.includes("--json") ? JSON.stringify(card, null, 1) : scorecardMarkdown(card));
     process.exit(card.score === 100 ? 0 : 1);
   }
+  if (cmd === "llm-surface") {
+    // gel llm-surface [--root .] [--write] [--json]: every prompt, outside-text input, model call and answer sink in the repo
+    // (the llm-surface guard's inventory). --write saves docs/llm-surface.json, keeping the "accepted" reasons a person added.
+    const root = resolve(opt("root", "."));
+    const cfg = loadConfig(root);
+    const files = walk(root).filter((f) => !matchAny(cfg.ignore, f));
+    const read = (f) => readText(root, f);
+    const entries = llmInventory({ files, read, cfg });
+    const path = cfg.llm_surface?.inventory ?? LLM_INVENTORY;
+    const old = llmRead(read, path);
+    if (args.includes("--write")) {
+      mkdirSync(dirname(resolve(root, path)), { recursive: true });
+      writeFileSync(resolve(root, path), JSON.stringify(llmToInventory(entries, old), null, 1) + "\n");
+      console.error(`llm-surface: wrote ${entries.length} entries to ${path}`);
+    }
+    const accepted = new Map((old?.entries ?? []).filter((e) => e.accepted).map((e) => [e.id, e.accepted]));
+    const findings = llmFindings(entries, accepted);
+    if (args.includes("--json")) console.log(JSON.stringify({ entries, findings }, null, 1));
+    else {
+      const count = (k) => entries.filter((e) => e.kind === k).length;
+      console.log(`llm-surface: ${count("prompt")} prompts, ${count("input")} inputs, ${count("call")} model calls, ${count("sink")} answer sinks; ${findings.length} findings`);
+      for (const e of entries) console.log(`  ${e.kind.padEnd(6)} ${e.file}:${e.line} ${e.name}${e.kind === "prompt" ? ` safety=${e.safety} refusal=${e.refusal}` : e.kind === "input" ? ` [${e.source}] cap=${e.cap} fence=${e.fence} label=${e.label}` : e.kind === "sink" ? ` confirm=${e.confirm} scrub=${e.scrub}` : ""}`);
+      for (const f of findings) console.log(`${f.file}:${f.line} ${f.rule} ${f.message}`);
+    }
+    process.exit(0);
+  }
   if (cmd === "lane") {
     const root = resolve(opt("root", "."));
     const cfg = loadConfig(root);
@@ -438,7 +475,7 @@ async function main() {
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, [`lane=${plan.lane}`, `lane_reason=${plan.reason}`, `scripts=${plan.scripts.join(" ")}`, `python_tests=${plan.pythonTests}`, `codeql=${plan.codeql}`].join("\n") + "\n");
     process.exit(0);
   }
-  if (cmd !== "run") { console.log("usage: gel init [--root .] [--mode block|report] [--strict] [--force] [--dry-run] | gel queue-ready [--root .] [--repo o/n | --snapshot queue.json] [--json] | gel five-second (--url u | --file f) [--write f] | gel click-map (--url u | --file f) [--merge] [--write f] | gel input-viewport (--url u | --file f) [--size WxH,..] [--write f] | gel worker-usage --account id [--day 1] [--tool-calls s=n,..] [--write f] | gel north-star [--root .] [--measure] [--json] | gel brief [--root .] [--json] | gel lane [--root .] [--base <sha>] [--min A|B|C] [--json] | gel verify [--root .] [--base <sha>] [--ctx ctx.json] | gel perf [--root .] [--ctx ctx.json] [--update-baseline] | gel run [--root .] [--base <sha>] [--ctx ctx.json] [--record gel-record.jsonl] | gel selftest [--json] | gel factory (<prs.json> | --repo o/n [--limit 100]) [--json] | gel promote <gel-record.jsonl ...> [--labels f] [--root .] [--write] [--json] | gel metrics <gel-record.jsonl ...> [--labels gel-labels.json] [--json] | gel eval [selftest|collect --repo o/n] [--only a,b] [--runs runs.json] [--baseline b.json] [--record f] [--strict] [--json] | gel meta <gel-record.jsonl ...> [--evals f] [--outcomes f] | gel meta selftest | gel fix pinned-actions|sonar-patterns [--root .] [--repo owner/name] [--max-files 15] [--json] | gel release-ctx --repo owner/name --tag v1.2.3 [--sha s] [--phase pre|post]"); process.exit(2); }
+  if (cmd !== "run") { console.log("usage: gel init [--root .] [--mode block|report] [--strict] [--force] [--dry-run] | gel queue-ready [--root .] [--repo o/n | --snapshot queue.json] [--json] | gel five-second (--url u | --file f) [--write f] | gel click-map (--url u | --file f) [--merge] [--write f] | gel input-viewport (--url u | --file f) [--size WxH,..] [--write f] | gel worker-usage --account id [--day 1] [--tool-calls s=n,..] [--write f] | gel north-star [--root .] [--measure] [--json] | gel brief [--root .] [--json] | gel llm-surface [--root .] [--write] [--json] | gel lane [--root .] [--base <sha>] [--min A|B|C] [--json] | gel verify [--root .] [--base <sha>] [--ctx ctx.json] | gel perf [--root .] [--ctx ctx.json] [--update-baseline] | gel run [--root .] [--base <sha>] [--ctx ctx.json] [--record gel-record.jsonl] | gel selftest [--json] | gel factory (<prs.json> | --repo o/n [--limit 100]) [--json] | gel promote <gel-record.jsonl ...> [--labels f] [--root .] [--write] [--json] | gel metrics <gel-record.jsonl ...> [--labels gel-labels.json] [--json] | gel eval [selftest|collect --repo o/n] [--only a,b] [--runs runs.json] [--baseline b.json] [--record f] [--strict] [--json] | gel meta <gel-record.jsonl ...> [--evals f] [--outcomes f] | gel meta selftest | gel fix pinned-actions|sonar-patterns [--root .] [--repo owner/name] [--max-files 15] [--json] | gel release-ctx --repo owner/name --tag v1.2.3 [--sha s] [--phase pre|post]"); process.exit(2); }
 
   const root = resolve(opt("root", "."));
   const cfg = loadConfig(root);
@@ -466,8 +503,9 @@ async function main() {
     const files = WHOLE_TREE.has(name) ? all : scope;
     const base = { root, files, ctx, cfg, changes, readBase };
     // the north star is judged on the newest measurement: a scheduled run publishes it to the north-star branch
-    const res = await guard.run(name === "north-star" ? northStarArgs(root, cfg, base, readText) : base);
-    results.push({ guard: name, level, pass: res.pass, findings: res.findings });
+    // runClosed: a guard that crashes fails instead of taking the whole run down, and repeated findings are dropped (lib/judge.mjs)
+    const res = await runClosed(guard, name === "north-star" ? northStarArgs(root, cfg, base, readText) : base);
+    results.push({ guard: name, level, pass: res.pass, findings: res.findings, ...(res.crashed ? { crashed: true } : {}) });
   }
   const blocked = results.filter((r) => !r.pass && r.level === "block");
   const record = {
@@ -489,13 +527,13 @@ async function main() {
   for (const r of results) lines.push(`| ${r.guard} | ${r.level} | ${r.pass ? "pass" : `${r.findings.length} finding(s)`} |`);
   for (const r of results.filter((x) => !x.pass)) {
     lines.push("", `### ${r.guard}`);
-    for (const f of r.findings.slice(0, 30)) lines.push(`- ${f.file}${f.line ? `:${f.line}` : ""} ${f.message}`);
+    for (const f of collapse(r.findings).slice(0, 30)) lines.push(`- ${f.file}${f.line ? `:${f.line}` : ""} ${f.message}`);
   }
   const md = lines.join("\n");
   console.log(md);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `lane=${lane}\n`);
-  if (process.env.GITHUB_ACTIONS) for (const r of results.filter((x) => !x.pass)) for (const f of r.findings.slice(0, 20)) console.log(`::${r.level === "block" ? "error" : "warning"} file=${f.file},line=${f.line || 1}::${r.guard}: ${f.message}`);
+  if (process.env.GITHUB_ACTIONS) for (const r of results.filter((x) => !x.pass)) for (const f of collapse(r.findings).slice(0, 20)) console.log(`::${r.level === "block" ? "error" : "warning"} file=${f.file},line=${f.line || 1}::${r.guard}: ${f.message}`);
   process.exit(blocked.length ? 1 : 0);
 }
 main().catch((e) => { console.error(e); process.exit(2); });

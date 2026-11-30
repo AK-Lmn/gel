@@ -1,6 +1,6 @@
 # GEL: Guard, Eval, Loop
 
-GEL is a GitHub Action and a command line tool that runs 33 checks (guards) on every pull request, to catch what AI coding agents and tired people ship by mistake: a leaked key, an unpinned action, a workflow with an open token, a PR that says "all tests pass" while a check is red, an edited migration, a breaking API change.
+GEL is a GitHub Action and a command line tool that runs 33 checks (guards) on every pull request. They catch what AI coding agents and tired people ship by mistake: a leaked key, an unpinned action, a workflow with an open token, a PR that says "all tests pass" while a check is red, an edited migration, a breaking API change.
 
 It is plain Node with no dependencies, no model and no network. It starts in report mode, so nothing blocks until you promote a guard. This repo scans in about 0.1 s.
 
@@ -47,6 +47,8 @@ node scripts/rollout.mjs --org your-org            # dry run
 node scripts/rollout.mjs --org your-org --apply
 ```
 
+**Keeping pins current**: the daily `Bump GEL pins` workflow opens one PR per repo that moves the pin in `gel.yml` (both `uses` and `gel_ref`) to the newest `main` commit whose `selftest` and GEL checks passed. The next run updates that PR instead of opening another. In a repo with `"mode": "block"`, guards that did not block at the old pin go into `docs/gel.json` as `"report"`, so a bump never turns CI red by itself. It runs with the `GEL_AUTOFIX_GITHUB_TOKEN` secret, which needs write access to contents, pull requests and workflows. Set the variable `GEL_PAUSE` to 1 to stop it. To run it by hand: `node scripts/bump-pins.mjs --org your-org [--only a,b] [--sha <full sha>] [--apply]`.
+
 ## Results
 
 Bench on 30 public repos (11,350 files) and 231 real pull requests:
@@ -81,18 +83,23 @@ Planted defects are ones the bench inserted itself, so "caught" measures recall 
 | `stale-base` | a PR branch was cut before the base changed its CI or scoring files |
 | `release-integrity` | a release has a non-SemVer tag, no CHANGELOG entry, a red check or assets without checksums |
 | `repo-health` | the repo has no LICENSE, SECURITY.md, CONTRIBUTING.md or CODEOWNERS |
+| `package-metadata` | a `package.json` lacks `license` (matching the LICENSE file's SPDX id), `engines`, `description` or `repository` (`private: true` skips repository/description) |
 | `dependabot-config` | an ecosystem in use is not covered by Dependabot or Renovate |
 | `gitattributes-eol` | a `.gitattributes` line-ending rule has no `eol=lf` as its only eol setting (the Claude plugin directory refuses the repo) |
 | `sonar-patterns` | a bash script tests with `[ ]` instead of `[[ ]]`, or a non-test `.ts` file has a backtracking-prone regex (the two SonarCloud findings that keep coming back). Existing hits are frozen in `docs/gel.json` under `sonar_patterns.baseline` (file to count); a file may only get cleaner |
 | `checks-green`, `deploy-delivered` | another check on the commit is red or says it is misconfigured (a SonarCloud project that does not exist), or a deploy workflow ends green and deployed nothing because a secret is unset |
 | `change-verified`, `perf-budget` | opt-in: the project's own build or tests fail on the PR, no test notices the change (the tests still pass with it reverted), or a named benchmark is slower than its committed baseline. `gel verify` and `gel perf` run the commands |
 | `install-ignore-scripts`, `curl-https-only`, `log-injection`, `workflow-checkout-safety` | the SonarCloud security findings that keep coming back in CI config: an install without `--ignore-scripts` or an unpinned `npx` (S6505, S8543), `curl` without `--proto '=https'` (S6506), a log line carrying `error.message` or request data with its line breaks (S5145, heuristic), a `workflow_run` / `pull_request_target` checkout that keeps the token or takes the PR head (S7631). Each takes a frozen `baseline` in `docs/gel.json` |
+| `llm-surface` | a repo that calls an LLM has no inventory of its prompts, outside-text inputs and answer sinks (`docs/llm-surface.json`), or has a pre-prompt with no safety block or refusal path, outside text with no fence, or a model answer that reaches `run`, `write`, `share`, `fetch` or `exec` with no confirm step, or the user with no scrub; or a pull request changed one of them without updating the inventory ([details](docs/guards.md)) |
+| `grasp` | a newcomer cannot read a text once and repeat it: the first sentence of the `package.json` description or README (plus any text you list in `docs/gel.json`) is over 25 words, uses a filler word (`seamless`, `robust`, `powerful`, `leverage`), a description is over 240 characters, or a text is empty. The 0-100 score is reported only |
+| `worker-site-hygiene` | a static page loads more than 2 Google font families, has no `apple-touch-icon`, or is over its byte budget; or the committed `bench/site-hygiene.json` is stale or reports a missing Permissions-Policy, HTTPS redirect, `robots.txt` Cache-Control, `security.txt`, `llms.txt` or an oversized 404 ([details](docs/guards.md)) |
 | `adr-required`, `status-declared`, `north-star`, `product-brief` | opt-in: you declare a rule or a number in `docs/gel.json`, and GEL checks it |
 | `cta-label` | the first button under a landing page's headline is a bare "Sign in" or "Learn more" (or over 6 words) instead of saying what the visitor gets and that it is free |
 | `next-cta` | a landing page does not mark its one most likely next action: no element, or more than one, has `data-next-cta`, it lacks the `next-cta` class, it is not the first link, button or input under the `<h1>`, or the page has no spinning-border CSS with a reduced-motion fallback ([recipe](docs/next-cta.css)) |
 | `five-second-test`, `input-in-viewport`, `agent-readiness`, `ice-score`, `click-map` | a landing page, a phone input, agent-discovery files, an ICE table or a measured click map does not hold up |
 | `html-a11y-basics` | an HTML page has no `<main>` landmark (or `role="main"`), or no early skip-to-content link in `<body>` targeting `#main` or `#content` |
 | `queue-merge-group-parity`, `queue-cost-budget`, `queue-main-duplicates`, `queue-required-satisfiable` | a merge queue would stall: a required check with no `merge_group` trigger, a shared concurrency group, a matrix over budget, a duplicate run on main, a ruleset rule nothing can satisfy. `gel queue-ready` scores all twelve items: [docs/queue.md](docs/queue.md) |
+| `worker-request-budget`, `wrangler-observability` | a Cloudflare Worker is eating the free daily request budget, or a Worker's wrangler config (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`) has no `observability.enabled = true` so logs are lost |
 
 `gel grade` grades `click-map`, `ice-score` and `product-brief` as bad, passed, good, high or super high. [`e2e/README.md`](e2e/README.md) gives the thresholds and shows which grades have a real example.
 
@@ -155,6 +162,10 @@ Each guard has `guards/<name>/cases.json`, labelled good and bad. `node bin/gel.
 - It reads files and PR metadata. The guards themselves never run your code, and GEL cannot judge whether a change is correct in general. The opt-in `gel verify` and `gel perf` steps do run the build, the tests and the benchmark you name in `docs/gel.json`, and `change-verified` then asks the one question a machine can answer: do the tests notice this change.
 - It never promotes a guard to `block` on its own. A person edits `docs/gel.json`, and that edit is lane C.
 - The five-second and phone-input guards read a committed browser measurement, because layout cannot be read from source.
+
+## Distribution (dry run)
+
+`gel distribute --dry-run [--root .] [--json]` reads `docs/capabilities.json` and prints, for each surface (API, MCP, CLI, SDK, action, listing, website), what GEL would generate from it next to what the repo has by hand. It writes nothing, fetches nothing and publishes nothing. A capability with no `method` is assumed GET.
 
 ## Go further
 
