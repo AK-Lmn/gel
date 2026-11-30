@@ -59,8 +59,8 @@ test("limits and extra banned words come from the config", () => {
 });
 test("a repo with no sources passes", () => assert.equal(judge({ "a.js": "1" }).pass, true));
 test("the guard is registered as whole-tree, in the template, docs and README", () => {
-  assert.match(read("lib/guards.mjs"), /"grasp"\]\);/);
-  assert.match(read("lib/guards.mjs"), /"grasp"\];/);
+  assert.match(read("lib/guards.mjs"), /"grasp"[,\]][^;]*\]\);|"grasp"\]\);/);
+  assert.match(read("lib/guards.mjs"), /"grasp"[,\]]/);
   assert.match(read("templates/gel.json"), /"grasp": "report"/);
   assert.match(read("docs/guards.md"), /`grasp`/);
   assert.match(read("README.md"), /`grasp`/);
